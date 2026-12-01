@@ -1,7 +1,7 @@
 /** Tela de leitura do livro: cabeçalho (voltar, título, compartilhar, curtir) e páginas deslizando uma a uma. */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, Text, View, useWindowDimensions } from 'react-native';
-import PagerView from 'react-native-pager-view';
+import { Pager, type PagerHandle } from './Pager';
 import * as SecureStore from 'expo-secure-store';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BookAlbum, BookPageData } from '@shared/components/book/paginate';
@@ -28,7 +28,7 @@ export function BookScreen({
   const { width, height } = useWindowDimensions();
   const [index, setIndex] = useState(0);
   const [liked, setLiked] = useState(false);
-  const pager = useRef<PagerView>(null);
+  const pager = useRef<PagerHandle>(null);
   const key = likeKey.replace(/[^A-Za-z0-9._-]/g, '_');
 
   useEffect(() => {
@@ -61,7 +61,7 @@ export function BookScreen({
 
       {banner}
 
-      <PagerView ref={pager} style={{ flex: 1 }} initialPage={0} onPageSelected={e => setIndex(e.nativeEvent.position)}>
+      <Pager ref={pager} style={{ flex: 1 }} onPageSelected={setIndex}>
         {pages.map((page, i) => (
           <View key={i} style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
             <View style={{ borderRadius: 6, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 3 }}>
@@ -69,7 +69,7 @@ export function BookScreen({
             </View>
           </View>
         ))}
-      </PagerView>
+      </Pager>
 
       <View style={{ height: 70 + insets.bottom, paddingBottom: insets.bottom, alignItems: 'center', justifyContent: 'center', gap: 10 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
