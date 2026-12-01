@@ -29,15 +29,31 @@ export function setUnauthorizedHandler(fn: (() => void) | null) {
   onUnauthorized = fn;
 }
 
+/**
+ * O app mobile (mobile/) reaproveita este cliente: troca a URL base pela do servidor
+ * e manda o token da sessão em Authorization, já que lá não há cookie.
+ */
+interface HttpConfig {
+  baseUrl: string;
+  headers: () => Promise<Record<string, string>> | Record<string, string>;
+}
+const config: HttpConfig = { baseUrl: '/api', headers: () => ({}) };
+
+export function configureHttp(next: Partial<HttpConfig>) {
+  Object.assign(config, next);
+}
+
 const OFFLINE = 'Não foi possível falar com o servidor. Verifique sua conexão e tente de novo.';
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, {
+    const headers: Record<string, string> = { ...(await config.headers()) };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    res = await fetch(`${config.baseUrl}${path}`, {
       method,
       credentials: 'same-origin',
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
