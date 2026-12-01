@@ -62,7 +62,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     '@react-native-community/datetimepicker',
   ],
   experiments: { typedRoutes: true, reactCompiler: true },
+  // Projeto no painel da Expo: https://expo.dev/accounts/francooo/projects/memorias
+  owner: 'francooo',
   extra: {
-    eas: { projectId: process.env.EAS_PROJECT_ID },
+    eas: { projectId: 'c910c650-cc4f-44d4-b757-ca1377306062' },
   },
 });
