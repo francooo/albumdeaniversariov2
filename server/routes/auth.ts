@@ -8,6 +8,9 @@ import { PLANS } from '../../src/lib/plans.js';
 
 export const auth = new Hono<AppEnv>();
 
+/** Só o app mobile recebe o token no corpo (o navegador fica com o cookie httpOnly). */
+const withToken = <T extends object>(user: T, token: string | undefined) => (token ? { ...user, token } : user);
+
 const cleanEmail = (v: unknown) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 
 auth.post('/register', async c => {
@@ -26,8 +29,8 @@ auth.post('/register', async c => {
     VALUES (${name}, ${email}, ${await hashPassword(password)}, ${body.birth_date || null}, 'basic', 0, ${PLANS.basic.storageBytes})
     RETURNING *
   `;
-  await startSession(c, rows[0].id);
-  return c.json(publicUser(rows[0]));
+  const token = await startSession(c, rows[0].id);
+  return c.json(withToken(publicUser(rows[0]), token));
 });
 
 auth.post('/login', async c => {
@@ -44,9 +47,9 @@ auth.post('/login', async c => {
     await sql`UPDATE users SET password_hash = ${await hashPassword(body.password!)} WHERE id = ${user.id}`;
   }
   await sql`UPDATE users SET updated_at = CURRENT_TIMESTAMP WHERE id = ${user.id}`;
-  await startSession(c, user.id);
+  const token = await startSession(c, user.id);
   await logAudit(user.id, 'login_success');
-  return c.json(publicUser(user));
+  return c.json(withToken(publicUser(user), token));
 });
 
 auth.post('/google', async c => {
@@ -73,9 +76,9 @@ auth.post('/google', async c => {
       `;
     }
   }
-  await startSession(c, rows[0].id);
+  const token = await startSession(c, rows[0].id);
   await logAudit(rows[0].id, 'login_success', { method: 'google' });
-  return c.json(publicUser(rows[0]));
+  return c.json(withToken(publicUser(rows[0]), token));
 });
 
 auth.post('/logout', async c => {

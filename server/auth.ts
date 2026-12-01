@@ -20,13 +20,21 @@ function secret(): Uint8Array {
 // Na Vercel é sempre HTTPS; em localhost (http) o cookie não pode exigir Secure
 const secure = () => Boolean(process.env.VERCEL);
 
-export async function startSession(c: Context, userId: string): Promise<void> {
+/** O app mobile se identifica com este header e recebe o token no corpo, em vez de cookie. */
+export const isMobileClient = (c: Context) => c.req.header('x-client') === 'mobile';
+
+/**
+ * Abre a sessão. Navegador: cookie httpOnly. App mobile: devolve o token (o app guarda no SecureStore
+ * e manda em Authorization: Bearer). É o mesmo JWT nos dois casos.
+ */
+export async function startSession(c: Context, userId: string): Promise<string | undefined> {
   const token = await new SignJWT({})
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(userId)
     .setIssuedAt()
     .setExpirationTime(`${MAX_AGE}s`)
     .sign(secret());
+  if (isMobileClient(c)) return token;
   setCookie(c, COOKIE, token, { httpOnly: true, secure: secure(), sameSite: 'Lax', path: '/', maxAge: MAX_AGE });
 }
 
@@ -34,8 +42,13 @@ export function endSession(c: Context): void {
   deleteCookie(c, COOKIE, { path: '/', secure: secure() });
 }
 
+function bearerToken(c: Context): string | undefined {
+  const h = c.req.header('authorization');
+  return h?.startsWith('Bearer ') ? h.slice(7).trim() || undefined : undefined;
+}
+
 export async function sessionUserId(c: Context): Promise<string | null> {
-  const token = getCookie(c, COOKIE);
+  const token = bearerToken(c) ?? getCookie(c, COOKIE);
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, secret(), { algorithms: ['HS256'] });

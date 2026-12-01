@@ -10,18 +10,21 @@ export interface GoogleProfile {
 const fail = () => new HttpError(401, 'google_invalid', 'Não conseguimos confirmar sua conta Google. Tente de novo.');
 
 /**
- * Confere no Google que o access_token foi emitido para o NOSSO Client ID
+ * Confere no Google que o access_token foi emitido para um dos NOSSOS Client IDs
  * (impede que um token de outro app seja usado aqui) e só então lê o perfil.
  */
 export async function verifyGoogleAccessToken(accessToken: string): Promise<GoogleProfile> {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  if (!clientId) throw new HttpError(500, 'google_not_configured', 'O login com Google não está configurado.');
+  // Web + apps Android/iOS (cada plataforma tem o próprio Client ID no Google Cloud)
+  const clientIds = [process.env.GOOGLE_CLIENT_ID, ...(process.env.GOOGLE_CLIENT_IDS_MOBILE ?? '').split(',')]
+    .map(s => s?.trim())
+    .filter(Boolean) as string[];
+  if (!clientIds.length) throw new HttpError(500, 'google_not_configured', 'O login com Google não está configurado.');
   if (!accessToken || typeof accessToken !== 'string') throw fail();
 
   const infoRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`);
   if (!infoRes.ok) throw fail();
   const info = (await infoRes.json()) as { aud?: string; azp?: string; sub?: string };
-  if (info.aud !== clientId && info.azp !== clientId) throw fail();
+  if (!clientIds.some(id => info.aud === id || info.azp === id)) throw fail();
 
   const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
     headers: { Authorization: `Bearer ${accessToken}` },
