@@ -8,6 +8,7 @@ import { Baloo2_600SemiBold } from '@expo-google-fonts/baloo-2';
 import { Nunito_400Regular, Nunito_600SemiBold, Nunito_700Bold } from '@expo-google-fonts/nunito';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { ToastProvider } from '@/contexts/ToastContext';
+import { UploadProvider } from '@/contexts/UploadContext';
 import { colors, fonts } from '@/theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -19,8 +20,10 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <AuthProvider>
         <ToastProvider>
-          <StatusBar style="dark" />
-          <RootStack />
+          <UploadProvider>
+            <StatusBar style="dark" />
+            <RootStack />
+          </UploadProvider>
         </ToastProvider>
       </AuthProvider>
     </SafeAreaProvider>

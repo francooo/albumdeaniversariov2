@@ -41,12 +41,11 @@ import {
   updateMedia,
   updateSection,
   type Album,
-  type Media,
   type MediaThumb,
   type Section,
 } from '@/lib/api';
 import { pickFromLibrary, takePhoto } from '@/lib/picker';
-import { useUploadQueue } from '@/lib/useUploadQueue';
+import { useAlbumUploads, useUploads } from '@/contexts/UploadContext';
 import { useToast } from '@/contexts/ToastContext';
 import { formatLongDate, plural, toInputDate } from '@shared/lib/format';
 import { colors, fonts } from '@/theme';
@@ -117,14 +116,18 @@ export default function AlbumEdit() {
   }, [load]);
 
   /* ---------- envio ---------- */
-  const queue = useUploadQueue({
-    albumId,
-    onUploaded: (m: Media) => {
-      const { original_url: _omit, ...thumb } = m;
-      setMedia(list => [...list, { ...thumb, thumbnail_url: m.thumbnail_url || m.original_url } as MediaThumb]);
-    },
-    onStorageFull: message => toast.error(message, { action: { label: 'Ver planos', onPress: () => router.push('/conta') } }),
-  });
+  const queue = useAlbumUploads(albumId);
+  const { onUploaded } = useUploads();
+  // A fila é global (continua fora desta tela); aqui só acrescenta na grade as fotos deste álbum
+  useEffect(
+    () =>
+      onUploaded((id, m) => {
+        if (id !== albumId) return;
+        const { original_url: _omit, ...thumb } = m;
+        setMedia(list => (list.some(x => x.id === m.id) ? list : [...list, { ...thumb, thumbnail_url: m.thumbnail_url || m.original_url } as MediaThumb]));
+      }),
+    [onUploaded, albumId],
+  );
 
   const activeSection = sections.find(s => s.id === activeId) ?? null;
 
@@ -134,7 +137,7 @@ export default function AlbumEdit() {
     try {
       const images = source === 'camera' ? await takePhoto() : await pickFromLibrary(true);
       if (!images.length) return;
-      const errors = queue.add(images, activeSection.id);
+      const errors = await queue.add(images, activeSection.id);
       if (errors.length) toast.error(errors.length === 1 ? errors[0] : `${errors.length} arquivos não foram aceitos. Use fotos de até 15 MB.`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Não foi possível abrir as fotos.');
@@ -522,54 +525,95 @@ function TileTag({ children }: { children: string }) {
   );
 }
 
-function UploadPanel({ queue }: { queue: ReturnType<typeof useUploadQueue> }) {
+function UploadPanel({ queue }: { queue: ReturnType<typeof useAlbumUploads> }) {
   const current = queue.items.find(i => i.status === 'uploading');
-  const waiting = queue.items.filter(i => i.status === 'queued');
-  const processed = queue.done + queue.failed;
-  const pct = queue.total ? Math.round(((processed + (current ? 0.5 : 0)) / queue.total) * 100) : 0;
-  const finished = queue.total > 0 && !queue.active;
+  const queued = queue.items.filter(i => i.status === 'queued');
+  const waiting = queue.items.filter(i => i.status === 'retry');
   const failed = queue.items.filter(i => i.status === 'error');
-  const show = finished && failed.length ? failed[0] : (current ?? waiting[0] ?? queue.items[queue.items.length - 1]);
+  const pending = [...waiting, ...failed];
+  const processed = queue.done + queue.failed;
+  const pct = queue.total ? Math.round(((queue.done + (current ? 0.5 : 0)) / queue.total) * 100) : 0;
+  const offline = !current && waiting.length > 0;
+  const finished = !queue.active;
+  const show = current ?? queued[0];
+
+  const title = offline
+    ? `Sem conexão · ${plural(waiting.length + queued.length, 'foto aguardando', 'fotos aguardando')}`
+    : !finished
+      ? `Enviando ${plural(queue.total, 'foto')} · ${Math.min(processed + waiting.length + 1, queue.total)} de ${queue.total}`
+      : queue.failed
+        ? `${plural(queue.done, 'foto adicionada', 'fotos adicionadas')} · ${plural(queue.failed, 'não enviada', 'não enviadas')}`
+        : plural(queue.done, 'foto adicionada', 'fotos adicionadas');
 
   return (
     <Card tone="sand" style={{ gap: 10 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
         <Body bold style={{ flex: 1 }}>
-          {finished
-            ? queue.failed
-              ? `${plural(queue.done, 'foto adicionada', 'fotos adicionadas')} · ${queue.failed} com erro`
-              : plural(queue.done, 'foto adicionada', 'fotos adicionadas')
-            : `Enviando ${plural(queue.total, 'foto')} · ${Math.min(processed + 1, queue.total)} de ${queue.total}`}
+          {title}
         </Body>
         <Body bold style={{ color: colors.terraText }}>
           {pct}%
         </Body>
       </View>
       <ProgressBar value={pct} max={100} track={colors.paper} height={10} />
-      {show && (
+      {offline && (
+        <Body muted style={{ fontSize: 13 }}>
+          As fotos ficam guardadas no aparelho. Vamos tentar de novo sozinhos, mesmo se você sair desta tela ou fechar o app.
+        </Body>
+      )}
+      {show && !offline && (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <Image source={{ uri: show.image.uri }} style={{ width: 48, height: 48, borderRadius: 12 }} contentFit="cover" />
+          <Image source={{ uri: show.uri }} style={{ width: 48, height: 48, borderRadius: 12 }} contentFit="cover" />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Body numberOfLines={1} style={{ fontSize: 14 }}>
               {show.name}
             </Body>
-            <Body muted style={{ fontSize: 13, color: show.status === 'error' ? colors.terraText : colors.muted }}>
-              {show.status === 'queued' && 'Na fila · aguardando envio'}
-              {show.status === 'uploading' && 'Comprimindo e enviando…'}
-              {show.status === 'done' && 'Enviada'}
-              {show.status === 'error' && (show.error || 'Falhou')}
+            <Body muted style={{ fontSize: 13 }}>
+              {show.status === 'uploading' ? 'Comprimindo e enviando…' : 'Na fila · aguardando envio'}
             </Body>
           </View>
           {show.status === 'uploading' && <ActivityIndicator color={colors.terra} />}
-          {show.status === 'done' && <Icon name="check-circle" color={colors.sageText} />}
-          {show.status === 'error' && <Icon name="error-outline" color={colors.terraText} />}
         </View>
       )}
-      {finished && (
-        <Button size="sm" variant="outline" onPress={queue.clear} style={{ alignSelf: 'flex-start' }}>
-          Fechar
-        </Button>
+      {pending.length > 0 && (
+        <View style={{ gap: 6 }}>
+          <Body bold style={{ fontSize: 13 }}>
+            {failed.length ? 'Estas fotos ainda não entraram no álbum:' : 'Aguardando conexão:'}
+          </Body>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {pending.map(i => (
+              <View key={i.id} style={{ width: 56 }}>
+                <Image source={{ uri: i.uri }} style={{ width: 56, height: 56, borderRadius: 10, opacity: i.status === 'error' ? 0.6 : 1 }} contentFit="cover" />
+                <View style={{ position: 'absolute', right: 2, top: 2, backgroundColor: colors.paper, borderRadius: 999 }}>
+                  <Icon name={i.status === 'error' ? 'error-outline' : 'schedule'} size={16} color={i.status === 'error' ? colors.terraText : colors.muted} />
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+          {failed[0]?.error && (
+            <Body muted style={{ fontSize: 13, color: colors.terraText }}>
+              {failed[0].error}
+            </Body>
+          )}
+        </View>
       )}
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        {pending.length > 0 && (
+          <Button size="sm" onPress={queue.retry}>
+            {offline ? 'Tentar agora' : 'Tentar de novo'}
+          </Button>
+        )}
+        {finished && failed.length > 0 && (
+          <Button size="sm" variant="outline" onPress={queue.discard}>
+            Descartar
+          </Button>
+        )}
+        {finished && !failed.length && (
+          <Button size="sm" variant="outline" onPress={queue.clearDone}>
+            Fechar
+          </Button>
+        )}
+      </View>
     </Card>
   );
 }

@@ -51,6 +51,11 @@ export async function addMedia(
   input: { section_id?: string; file_name?: string; key?: string; thumb_key?: string; width?: number; height?: number; caption?: string },
 ) {
   const prefix = albumPrefix(userId, albumId);
+  // Nova tentativa do app depois de uma resposta perdida: a foto já foi registrada, devolve a mesma
+  if (typeof input.key === 'string' && input.key.startsWith(prefix)) {
+    const existing = await sql`SELECT * FROM media WHERE album_id = ${albumId} AND original_url = ${publicUrl(input.key)} LIMIT 1`;
+    if (existing.length) return existing[0];
+  }
   const main = await verifyUploaded(input.key, prefix);
   const thumb = input.thumb_key ? await verifyUploaded(input.thumb_key, prefix) : null;
 

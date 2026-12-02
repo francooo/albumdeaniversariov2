@@ -4,7 +4,6 @@
  */
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { File } from 'expo-file-system';
-import { fetch as expoFetch } from 'expo/fetch';
 import { ApiError, enc, http, type Media, type User } from './api';
 
 const JPEG = 'image/jpeg';
@@ -68,15 +67,21 @@ type Ticket = { main: { key: string; uploadUrl: string }; thumb: { key: string; 
 
 const UPLOAD_ERROR = 'Não foi possível enviar a foto. Verifique sua conexão e tente de novo.';
 
-/** Passo 2: o arquivo vai direto do aparelho para o R2. */
+/** Passo 2: o arquivo vai direto do aparelho para o R2 (upload nativo, mais estável que fetch para arquivos). */
 async function putFile(uploadUrl: string, file: PreparedFile) {
-  let res: Response;
+  let status: number;
   try {
-    res = (await expoFetch(uploadUrl, { method: 'PUT', body: new File(file.uri), headers: { 'Content-Type': JPEG } })) as unknown as Response;
+    ({ status } = await new File(file.uri).upload(uploadUrl, { httpMethod: 'PUT', headers: { 'Content-Type': JPEG }, mimeType: JPEG }));
   } catch {
     throw new ApiError(0, 'upload_failed', UPLOAD_ERROR);
   }
-  if (!res.ok) throw new ApiError(res.status, 'upload_failed', 'Não foi possível enviar a foto. Tente de novo.');
+  if (status < 200 || status >= 300) throw new ApiError(status, 'upload_failed', 'Não foi possível enviar a foto. Tente de novo.');
+}
+
+/** Falhas de rede ou do servidor, que valem nova tentativa automática (ao contrário de falta de espaço, plano etc.). */
+export function isRetryable(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return true;
+  return err.status === 0 || err.status === 408 || err.status === 429 || err.status >= 500;
 }
 
 async function sendImage(kind: 'media' | 'cover', albumId: string, image: CompressedImage): Promise<Ticket> {
@@ -90,15 +95,38 @@ async function sendImage(kind: 'media' | 'cover', albumId: string, image: Compre
   return ticket;
 }
 
-export async function uploadPhoto(input: { albumId: string; sectionId?: string; fileName: string; image: CompressedImage }): Promise<Media> {
-  const ticket = await sendImage('media', input.albumId, input.image);
+/** Arquivos já gravados no R2 de uma foto: numa nova tentativa, só falta registrar no álbum. */
+export interface UploadedKeys {
+  key: string;
+  thumbKey?: string;
+  width: number;
+  height: number;
+}
+
+export async function uploadPhoto(input: {
+  albumId: string;
+  sectionId?: string;
+  fileName: string;
+  source: PickedImage;
+  keys?: UploadedKeys;
+  onKeys?: (keys: UploadedKeys) => void;
+}): Promise<Media> {
+  let keys = input.keys;
+  if (!keys) {
+    const image = await compressImage(input.source).catch(() => {
+      throw new ApiError(422, 'unreadable', 'Não foi possível ler esta foto no aparelho.');
+    });
+    const ticket = await sendImage('media', input.albumId, image);
+    keys = { key: ticket.main.key, thumbKey: ticket.thumb?.key, width: image.width, height: image.height };
+    input.onKeys?.(keys);
+  }
   return http.post<Media>(`/albums/${enc(input.albumId)}/media`, {
     section_id: input.sectionId,
     file_name: input.fileName,
-    key: ticket.main.key,
-    thumb_key: ticket.thumb?.key,
-    width: input.image.width,
-    height: input.image.height,
+    key: keys.key,
+    thumb_key: keys.thumbKey,
+    width: keys.width,
+    height: keys.height,
   });
 }
 
